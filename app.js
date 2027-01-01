@@ -1532,8 +1532,8 @@
       '</div>' +
 
       '<section class="settings-panel card">' +
-        '<h2>学习设置与本地数据</h2>' +
-        '<p class="stats-panel-sub">所有学习记录只保存在这台设备的浏览器中，不会上传。</p>' +
+        '<h2>学习设置与数据同步</h2>' +
+        '<p class="stats-panel-sub">学习记录默认保存在本机浏览器；可用同步码或备份文件在电脑和手机之间合并同步。</p>' +
         '<div class="settings-row">' +
           '<label class="field" for="dailyGoalInput">' +
             '<span>每日目标（题）</span>' +
@@ -1542,12 +1542,29 @@
           '<button class="btn btn-primary" type="button" data-action="save-goal">保存目标</button>' +
         '</div>' +
         '<div class="settings-actions">' +
-          '<button class="btn btn-soft" type="button" data-action="export-data">导出学习数据</button>' +
+          '<button class="btn btn-primary" type="button" data-action="generate-sync-code">生成同步码</button>' +
+          '<button class="btn btn-soft" type="button" data-action="open-import-code">粘贴同步码导入</button>' +
+          '<button class="btn btn-soft" type="button" data-action="export-data">导出备份文件</button>' +
+          '<button class="btn btn-soft" type="button" data-action="pick-import-file">导入备份文件</button>' +
+          '<input id="importFileInput" type="file" accept=".json,application/json" hidden>' +
           '<button class="btn btn-danger-soft" type="button" data-action="reset-data">重置全部学习记录</button>' +
         '</div>' +
+        '<div class="sync-panel" id="syncPanel" hidden>' +
+          '<div class="sync-panel-head">' +
+            '<strong id="syncPanelTitle">同步码</strong>' +
+            '<button class="sync-close" type="button" data-action="close-sync-panel" aria-label="关闭同步面板">×</button>' +
+          '</div>' +
+          '<textarea id="syncCodeArea" class="sync-code-area" spellcheck="false" autocomplete="off" placeholder=""></textarea>' +
+          '<div class="sync-panel-actions">' +
+            '<button class="btn btn-soft btn-small" type="button" data-action="copy-sync-code">复制同步码</button>' +
+            '<button class="btn btn-primary btn-small" type="button" data-action="apply-sync-code">合并同步码数据</button>' +
+          '</div>' +
+          '<p class="sync-panel-tip" id="syncPanelTip"></p>' +
+        '</div>' +
         '<div class="settings-note">' +
-          '<strong>保存内容：</strong>作答记录、错题掌握状态、每日刷题统计、上次练习位置、每日目标。' +
-          '“重置”只清空浏览器里的学习记录，不会修改题库文件。' +
+          '<strong>同步方法：</strong>在电脑端点击“生成同步码”，把同步码发到手机端（微信、备忘录或 AirDrop 均可）；手机打开网站进入“统计 → 粘贴同步码导入”，点击“合并同步码数据”即可。反过来也可以把手机端记录同步回电脑。' +
+          '合并时不会清空本机已有记录：同一道题以更新时间较新的记录为准，每日统计取较大值避免重复计数。' +
+          '“重置”只清空当前浏览器里的学习记录，不会修改题库文件。' +
         '</div>' +
       '</section>';
   }
@@ -1568,23 +1585,27 @@
     showToast('每日目标已保存：' + value + ' 题');
   }
 
+  function buildBackupPayload() {
+    return {
+      exportedAt: new Date().toISOString(),
+      app: '人工智能导论复习站',
+      version: 2,
+      settings: state.settings,
+      progress: state.progress,
+      wrong: state.wrongState,
+      daily: state.daily,
+      session: state.session
+    };
+  }
+
   function exportData() {
     try {
-      var payload = {
-        exportedAt: new Date().toISOString(),
-        app: '课程复习站',
-        version: 1,
-        settings: state.settings,
-        progress: state.progress,
-        wrong: state.wrongState,
-        daily: state.daily,
-        session: state.session
-      };
+      var payload = buildBackupPayload();
       var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
       var url = URL.createObjectURL(blob);
       var a = document.createElement('a');
       a.href = url;
-      a.download = '复习网站学习数据.json';
+      a.download = '人工智能导论-学习记录备份.json';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -1593,6 +1614,319 @@
     } catch (err) {
       showToast('当前浏览器不支持直接导出，请换用 Chrome / Edge / Safari 打开');
     }
+  }
+
+  function bytesToBase64(bytes) {
+    var binary = '';
+    var chunk = 0x8000;
+    for (var i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+
+  function base64ToBytes(text) {
+    var binary = atob(text);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  async function encodeSyncCode(payload) {
+    var json = JSON.stringify(payload);
+    var bytes = new TextEncoder().encode(json);
+    if (typeof CompressionStream !== 'undefined') {
+      try {
+        var stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+        var buffer = await new Response(stream).arrayBuffer();
+        return 'AIREV1:' + bytesToBase64(new Uint8Array(buffer));
+      } catch (err) { /* 压缩失败时退回未压缩格式 */ }
+    }
+    return 'AIREV1P:' + bytesToBase64(bytes);
+  }
+
+  async function decodeSyncCode(raw) {
+    var text = String(raw || '').trim();
+    if (!text) throw new Error('同步码为空');
+    if (text.charAt(0) === '{') return JSON.parse(text);
+
+    var compact = text.replace(/\s+/g, '');
+    var m = /^AIREV1(P?):([A-Za-z0-9+/=_-]+)$/.exec(compact);
+    if (!m) throw new Error('不是有效的同步码');
+    var compressed = m[1] === '';
+    var b64 = m[2].replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    var bytes = base64ToBytes(b64);
+    if (compressed) {
+      if (typeof DecompressionStream === 'undefined') {
+        throw new Error('当前浏览器不支持解压同步码，请改用备份文件导入');
+      }
+      var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+      bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    }
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+
+  function wrongRecordTime(rec) {
+    if (!isObject(rec)) return 0;
+    return Math.max(
+      Number(rec.lastWrongAt) || 0,
+      Number(rec.masteredAt) || 0,
+      Number(rec.addedAt) || 0,
+      Number(rec.updatedAt) || 0
+    );
+  }
+
+  function mergeImportedData(payload) {
+    if (!isObject(payload)) throw new Error('数据格式不正确');
+    var incProgress = isObject(payload.progress) ? payload.progress : {};
+    var incWrong = isObject(payload.wrong) ? payload.wrong : {};
+    var incDaily = isObject(payload.daily) ? payload.daily : {};
+    var incSettings = isObject(payload.settings) ? payload.settings : {};
+
+    var addedQuestions = 0;
+    var updatedQuestions = 0;
+    var addedWrong = 0;
+    var updatedWrong = 0;
+    var updatedDays = 0;
+    var goalUpdated = false;
+
+    Object.keys(incProgress).forEach(function (id) {
+      if (!questionById.has(id) || !isObject(incProgress[id])) return;
+      var inc = incProgress[id];
+      var cur = state.progress[id];
+      if (!isObject(cur)) {
+        state.progress[id] = inc;
+        addedQuestions += 1;
+        return;
+      }
+      var curTime = Number(cur.updatedAt) || 0;
+      var incTime = Number(inc.updatedAt) || 0;
+      if (incTime > curTime) {
+        state.progress[id] = inc;
+        updatedQuestions += 1;
+      } else if (incTime === curTime && incTime !== 0) {
+        var attempts = Math.max(Number(cur.attempts) || 0, Number(inc.attempts) || 0);
+        var correct = Math.max(Number(cur.correct) || 0, Number(inc.correct) || 0);
+        var wrong = Math.max(Number(cur.wrong) || 0, Number(inc.wrong) || 0);
+        if (attempts !== cur.attempts || correct !== cur.correct || wrong !== cur.wrong) {
+          state.progress[id] = Object.assign({}, cur, inc, {
+            attempts: attempts, correct: correct, wrong: wrong
+          });
+          updatedQuestions += 1;
+        }
+      }
+    });
+
+    Object.keys(incWrong).forEach(function (id) {
+      if (!questionById.has(id) || !isObject(incWrong[id])) return;
+      var inc = incWrong[id];
+      var cur = state.wrongState[id];
+      if (!isObject(cur)) {
+        state.wrongState[id] = inc;
+        addedWrong += 1;
+        return;
+      }
+      var curTime = wrongRecordTime(cur);
+      var incTime = wrongRecordTime(inc);
+      if (incTime > curTime) {
+        state.wrongState[id] = inc;
+        updatedWrong += 1;
+      } else if (incTime === curTime) {
+        var merged = Object.assign({}, cur, inc, {
+          wrongCount: Math.max(Number(cur.wrongCount) || 0, Number(inc.wrongCount) || 0),
+          mastered: cur.mastered === true || inc.mastered === true
+        });
+        if (merged.mastered) {
+          merged.masteredAt = Math.max(Number(cur.masteredAt) || 0, Number(inc.masteredAt) || 0) || merged.masteredAt;
+        }
+        if (JSON.stringify(merged) !== JSON.stringify(cur)) {
+          state.wrongState[id] = merged;
+          updatedWrong += 1;
+        }
+      }
+    });
+
+    Object.keys(incDaily).forEach(function (day) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !isObject(incDaily[day])) return;
+      var inc = incDaily[day];
+      var cur = isObject(state.daily[day]) ? state.daily[day] : { answered: 0, correct: 0, wrong: 0, updatedAt: 0 };
+      var mergedDay = {
+        answered: Math.max(Number(cur.answered) || 0, Number(inc.answered) || 0),
+        correct: Math.max(Number(cur.correct) || 0, Number(inc.correct) || 0),
+        wrong: Math.max(Number(cur.wrong) || 0, Number(inc.wrong) || 0),
+        updatedAt: Math.max(Number(cur.updatedAt) || 0, Number(inc.updatedAt) || 0)
+      };
+      if (!isObject(state.daily[day]) ||
+          mergedDay.answered !== cur.answered ||
+          mergedDay.correct !== cur.correct ||
+          mergedDay.wrong !== cur.wrong) {
+        state.daily[day] = mergedDay;
+        updatedDays += 1;
+      }
+    });
+
+    var incomingGoal = Math.round(Number(incSettings.dailyGoal));
+    if (isFinite(incomingGoal) && incomingGoal >= 1 && incomingGoal <= 200) {
+      if (state.settings.dailyGoal !== incomingGoal) {
+        state.settings.dailyGoal = incomingGoal;
+        goalUpdated = true;
+      }
+    }
+
+    writeStore(STORAGE.progress, state.progress);
+    writeStore(STORAGE.wrong, state.wrongState);
+    writeStore(STORAGE.daily, state.daily);
+    writeStore(STORAGE.settings, state.settings);
+
+    buildDeck({ firstUnanswered: false });
+    syncFilterControls();
+    syncWrongControls();
+    updateTopbar();
+    if (state.view === 'stats') renderStats();
+    else if (state.view === 'home') renderHome();
+    else if (state.view === 'practice') renderPractice();
+    else if (state.view === 'wrong') renderWrong();
+
+    return {
+      addedQuestions: addedQuestions,
+      updatedQuestions: updatedQuestions,
+      addedWrong: addedWrong,
+      updatedWrong: updatedWrong,
+      updatedDays: updatedDays,
+      goalUpdated: goalUpdated
+    };
+  }
+
+  function syncSummaryText(result) {
+    var parts = [];
+    if (result.addedQuestions) parts.push('新增 ' + result.addedQuestions + ' 道作答记录');
+    if (result.updatedQuestions) parts.push('更新 ' + result.updatedQuestions + ' 道作答记录');
+    if (result.addedWrong || result.updatedWrong) parts.push('错题 ' + (result.addedWrong + result.updatedWrong) + ' 条');
+    if (result.updatedDays) parts.push('每日统计 ' + result.updatedDays + ' 天');
+    if (result.goalUpdated) parts.push('每日目标已更新');
+    if (!parts.length) return '两台设备的记录一致，无需更新';
+    return '同步完成：' + parts.join('，');
+  }
+
+  function copyText(text, textarea) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text).then(function () { return true; }, function () {
+        return fallbackCopy(text, textarea);
+      });
+    }
+    return Promise.resolve(fallbackCopy(text, textarea));
+  }
+
+  function fallbackCopy(text, textarea) {
+    try {
+      if (textarea) {
+        textarea.focus();
+        textarea.select();
+        return document.execCommand('copy');
+      }
+      var tmp = document.createElement('textarea');
+      tmp.value = text;
+      tmp.style.position = 'fixed';
+      tmp.style.opacity = '0';
+      document.body.appendChild(tmp);
+      tmp.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(tmp);
+      return ok;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  async function generateSyncCode() {
+    var panel = document.getElementById('syncPanel');
+    var area = document.getElementById('syncCodeArea');
+    var title = document.getElementById('syncPanelTitle');
+    var tip = document.getElementById('syncPanelTip');
+    if (!panel || !area) return;
+    panel.hidden = false;
+    title.textContent = '同步码（在另一台设备导入）';
+    tip.textContent = '正在生成同步码…';
+    area.value = '';
+    area.readOnly = true;
+    try {
+      var code = await encodeSyncCode(buildBackupPayload());
+      area.value = code;
+      area.readOnly = false;
+      var copied = await copyText(code, area);
+      tip.textContent = '把上面的同步码发送到另一台设备；在那台设备打开网站 → 统计 → 粘贴同步码导入 → 合并同步码数据。同步码包含当前全部学习记录，请勿发到公开群聊。';
+      showToast(copied ? '同步码已生成并复制到剪贴板' : '同步码已生成，请点击“复制同步码”');
+      if (panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } catch (err) {
+      area.value = '';
+      area.readOnly = false;
+      tip.textContent = '生成失败：' + (err && err.message ? err.message : '当前浏览器不支持同步码');
+      showToast('同步码生成失败，请改用“导出备份文件”');
+    }
+  }
+
+  function openImportSyncPanel() {
+    var panel = document.getElementById('syncPanel');
+    var area = document.getElementById('syncCodeArea');
+    var title = document.getElementById('syncPanelTitle');
+    var tip = document.getElementById('syncPanelTip');
+    if (!panel || !area) return;
+    panel.hidden = false;
+    title.textContent = '导入同步码（合并到本机）';
+    area.value = '';
+    area.readOnly = false;
+    area.placeholder = '把另一台设备生成的同步码粘贴到这里（以 AIREV1: 开头）';
+    tip.textContent = '导入只会合并记录，不会清空当前设备已有进度；同一道题以更新时间较新的记录为准。';
+    area.focus();
+    if (panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  async function applySyncCode() {
+    var area = document.getElementById('syncCodeArea');
+    var tip = document.getElementById('syncPanelTip');
+    if (!area) return;
+    var code = area.value.trim();
+    if (!code) {
+      showToast('请先粘贴同步码');
+      area.focus();
+      return;
+    }
+    try {
+      var payload = await decodeSyncCode(code);
+      var result = mergeImportedData(payload);
+      showToast(syncSummaryText(result));
+    } catch (err) {
+      if (tip) tip.textContent = '导入失败：' + (err && err.message ? err.message : '同步码格式不正确');
+      showToast('同步码无效或已损坏，请重新生成');
+    }
+  }
+
+  function copySyncCodeText() {
+    var area = document.getElementById('syncCodeArea');
+    if (!area || !area.value.trim()) {
+      showToast('还没有可复制的同步码');
+      return;
+    }
+    copyText(area.value.trim(), area).then(function (ok) {
+      showToast(ok ? '同步码已复制' : '复制失败，请长按选中文本复制');
+    });
+  }
+
+  function importBackupFile(file) {
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      try {
+        var payload = JSON.parse(String(reader.result || ''));
+        var result = mergeImportedData(payload);
+        showToast(syncSummaryText(result));
+      } catch (err) {
+        showToast('备份文件无效或格式不正确');
+      }
+    };
+    reader.onerror = function () { showToast('读取备份文件失败'); };
+    reader.readAsText(file, 'utf-8');
   }
 
   function resetAllData() {
@@ -1740,6 +2074,26 @@
       case 'export-data':
         exportData();
         break;
+      case 'generate-sync-code':
+        generateSyncCode();
+        break;
+      case 'open-import-code':
+        openImportSyncPanel();
+        break;
+      case 'close-sync-panel':
+        var panel = document.getElementById('syncPanel');
+        if (panel) panel.hidden = true;
+        break;
+      case 'copy-sync-code':
+        copySyncCodeText();
+        break;
+      case 'apply-sync-code':
+        applySyncCode();
+        break;
+      case 'pick-import-file':
+        var fileInput = document.getElementById('importFileInput');
+        if (fileInput) fileInput.click();
+        break;
       case 'reset-data':
         resetAllData();
         break;
@@ -1786,6 +2140,15 @@
       if (event.key === 'Enter' && target.matches('[data-role="fill-input"]')) {
         event.preventDefault();
         submitAnswer();
+      }
+    });
+
+    document.addEventListener('change', function (event) {
+      var target = event.target;
+      if (target instanceof Element && target.id === 'importFileInput') {
+        var file = target.files && target.files[0];
+        importBackupFile(file);
+        target.value = '';
       }
     });
 
