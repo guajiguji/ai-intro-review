@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#24506E">
+  <meta name="description" content="人工智能导论（第3版）题库复习站：8章659道题，支持章节练习、题型筛选、随机刷题与错题复习，纯本地运行，学习记录保存在浏览器中。">
+  <title>人工智能导论 · 课程复习站</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <button class="brand" type="button" data-view="home" aria-label="返回首页">
+        <span class="brand-mark" aria-hidden="true">📘</span>
+        <span class="brand-text">
+          <strong>人工智能导论</strong>
+          <small>第 3 版 · 课程复习站</small>
+        </span>
+      </button>
+
+      <nav class="desktop-nav" aria-label="主导航">
+        <button class="nav-btn is-active" type="button" data-view="home" aria-current="page">🏠 首页</button>
+        <button class="nav-btn" type="button" data-view="practice">📝 章节练习</button>
+        <button class="nav-btn" type="button" data-view="wrong">🎯 错题复习</button>
+        <button class="nav-btn" type="button" data-view="stats">📊 统计设置</button>
+      </nav>
+
+      <div class="topbar-today" id="topbarToday" title="今日刷题进度">今日 0/20 题</div>
+    </div>
+  </header>
+
+  <main id="main" class="app-shell">
+    <div id="dataError" class="data-error card" hidden>
+      <h1>题库数据没有加载成功</h1>
+      <p>请确认 <code>data.js</code> 与本页面在同一项目目录下，然后刷新重试。</p>
+    </div>
+
+    <!-- 首页 -->
+    <section id="view-home" class="view is-active" aria-label="首页仪表盘"></section>
+
+    <!-- 章节练习 -->
+    <section id="view-practice" class="view" aria-labelledby="practiceTitle">
+      <div class="view-head">
+        <div>
+          <span class="eyebrow">PRACTICE</span>
+          <h1 id="practiceTitle">章节练习</h1>
+          <p class="view-desc">按章节、题型筛选；答错的题目会自动进入错题本。</p>
+        </div>
+        <button class="btn btn-quiet" type="button" data-view="home">← 返回首页</button>
+      </div>
+
+      <div class="filter-card card">
+        <div class="filter-row">
+          <label class="field" for="filterChapter">
+            <span>章节</span>
+            <select id="filterChapter"></select>
+          </label>
+          <label class="field" for="filterType">
+            <span>题型</span>
+            <select id="filterType"></select>
+          </label>
+          <label class="check-field" for="filterWrong">
+            <input type="checkbox" id="filterWrong">
+            <span>只刷错题</span>
+          </label>
+          <button class="btn btn-soft shuffle-btn" id="shuffleBtn" type="button" data-action="toggle-shuffle">🔀 随机顺序</button>
+          <button class="btn btn-quiet" type="button" data-action="reset-practice-filters">重置筛选</button>
+        </div>
+
+        <div class="deck-info" id="deckInfo">正在准备题目…</div>
+
+        <div class="progress-line" aria-label="本轮答题进度">
+          <div class="progress-track">
+            <span id="practiceProgressBar"></span>
+          </div>
+          <span id="practiceProgressText">0 / 0</span>
+        </div>
+      </div>
+
+      <div id="practiceBody"></div>
+    </section>
+
+    <!-- 错题复习 -->
+    <section id="view-wrong" class="view" aria-labelledby="wrongTitle">
+      <div class="view-head">
+        <div>
+          <span class="eyebrow">REVIEW</span>
+          <h1 id="wrongTitle">错题本</h1>
+          <p class="view-desc">练习中答错的题会自动收录，支持筛选、逐题重练和标记已掌握。</p>
+        </div>
+        <button class="btn btn-primary" type="button" data-action="start-wrong-practice">🎯 开始刷错题</button>
+      </div>
+
+      <div class="wrong-summary card" id="wrongSummary"></div>
+
+      <div class="filter-card card">
+        <div class="filter-row">
+          <label class="field" for="wrongChapter">
+            <span>章节</span>
+            <select id="wrongChapter"></select>
+          </label>
+          <label class="field" for="wrongType">
+            <span>题型</span>
+            <select id="wrongType"></select>
+          </label>
+          <label class="field" for="wrongStatus">
+            <span>掌握状态</span>
+            <select id="wrongStatus">
+              <option value="unmastered">待复习</option>
+              <option value="mastered">已掌握</option>
+              <option value="all">全部</option>
+            </select>
+          </label>
+          <label class="field field-search" for="wrongSearch">
+            <span>搜索</span>
+            <input id="wrongSearch" type="search" placeholder="题干 / 知识点 / 错因" autocomplete="off">
+          </label>
+          <button class="btn btn-quiet" type="button" data-action="wrong-reset-filters">重置筛选</button>
+        </div>
+      </div>
+
+      <div id="wrongList"></div>
+    </section>
+
+    <!-- 统计与设置 -->
+    <section id="view-stats" class="view" aria-labelledby="statsTitle">
+      <div class="view-head">
+        <div>
+          <span class="eyebrow">OVERVIEW</span>
+          <h1 id="statsTitle">统计与设置</h1>
+          <p class="view-desc">看看复习进度，调整每日目标，管理本机学习记录。</p>
+        </div>
+        <button class="btn btn-quiet" type="button" data-view="home">← 返回首页</button>
+      </div>
+      <div id="statsContent"></div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="移动端主导航">
+    <button class="bottom-nav-btn is-active" type="button" data-view="home" aria-current="page">
+      <span class="bn-icon" aria-hidden="true">🏠</span><span>首页</span>
+    </button>
+    <button class="bottom-nav-btn" type="button" data-view="practice">
+      <span class="bn-icon" aria-hidden="true">📝</span><span>练习</span>
+    </button>
+    <button class="bottom-nav-btn" type="button" data-view="wrong">
+      <span class="bn-icon" aria-hidden="true">🎯</span><span>错题</span>
+    </button>
+    <button class="bottom-nav-btn" type="button" data-view="stats">
+      <span class="bn-icon" aria-hidden="true">📊</span><span>统计</span>
+    </button>
+  </nav>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
