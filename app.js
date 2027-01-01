@@ -474,6 +474,26 @@
      本地存储与做题会话
      ======================================================= */
 
+  function normalizeSession(sess) {
+    if (!isObject(sess) || !isObject(sess.filters)) return null;
+    var rawChapter = sess.filters.chapter;
+    var chapter = rawChapter === 'all' ? 'all' : Number(rawChapter);
+    var type = TYPE_ORDER.indexOf(sess.filters.type) >= 0 ? sess.filters.type : 'all';
+    var currentId = typeof sess.currentId === 'string' && questionById.has(sess.currentId)
+      ? sess.currentId : null;
+    if (!currentId) return null;
+    return {
+      filters: {
+        chapter: chapter === 'all' || chapterById.has(chapter) ? chapter : 'all',
+        type: type,
+        onlyWrong: sess.filters.onlyWrong === true
+      },
+      orderMode: sess.orderMode === 'random' ? 'random' : 'default',
+      currentId: currentId,
+      updatedAt: Number(sess.updatedAt) || 0
+    };
+  }
+
   function initState() {
     var p = readStore(STORAGE.progress, {});
     var w = readStore(STORAGE.wrong, {});
@@ -919,6 +939,20 @@
     }
 
     var feedbackHtml = ui.submitted ? renderFeedback(q, ui) : '';
+    var historyHtml = '';
+    if (!ui.submitted) {
+      var prevProg = state.progress[q.id];
+      if (prevProg && prevProg.answered) {
+        var prevRight = prevProg.lastResult === true;
+        var prevAns = prevProg.lastWrongAnswer || prevProg.lastAnswer || '';
+        historyHtml = '' +
+          '<div class="history-note">' +
+            '<strong>上次记录：</strong>' + (prevRight ? '✓ 答对' : '✗ 答错') +
+            ' · 你的答案：' + esc(formatUserResponse(q, prevAns)) +
+            (Number(prevProg.attempts) > 0 ? ' · 累计作答 ' + esc(prevProg.attempts) + ' 次' : '') +
+          '</div>';
+      }
+    }
     var endBanner = '';
     if (ui.submitted && state.practice.index === deckLen - 1) {
       endBanner = '<div class="end-banner">🎉 已到本轮最后一题，可以返回首页查看统计，或重新筛选继续练习。</div>';
@@ -931,6 +965,7 @@
           '<span class="question-number">第 ' + (state.practice.index + 1) + ' / ' + deckLen + ' 题</span>' +
         '</div>' +
         '<h2 class="question-stem">' + esc(q.stem) + '</h2>' +
+        historyHtml +
         bodyHtml +
         feedbackHtml +
         endBanner +
@@ -1793,12 +1828,33 @@
       }
     }
 
+    var hadLocalProgress = Object.keys(state.progress).some(function (id) {
+      return state.progress[id] && state.progress[id].answered;
+    }) && addedQuestions < Object.keys(state.progress).length;
+    var incomingSession = normalizeSession(payload.session);
+    var sessionUpdated = false;
+    if (incomingSession) {
+      var localSessionTime = state.session ? (Number(state.session.updatedAt) || 0) : 0;
+      if (!hadLocalProgress || !state.session || incomingSession.updatedAt >= localSessionTime) {
+        state.session = incomingSession;
+        state.practice.filters = Object.assign({}, incomingSession.filters);
+        state.practice.orderMode = incomingSession.orderMode;
+        state.practice.pendingFocusId = null;
+        writeStore(STORAGE.session, incomingSession);
+        sessionUpdated = true;
+      }
+    }
+
     writeStore(STORAGE.progress, state.progress);
     writeStore(STORAGE.wrong, state.wrongState);
     writeStore(STORAGE.daily, state.daily);
     writeStore(STORAGE.settings, state.settings);
 
-    buildDeck({ firstUnanswered: false });
+    state.practice.ui = {};
+    buildDeck({
+      focusId: sessionUpdated && state.session ? state.session.currentId : null,
+      firstUnanswered: false
+    });
     syncFilterControls();
     syncWrongControls();
     updateTopbar();
@@ -1813,7 +1869,8 @@
       addedWrong: addedWrong,
       updatedWrong: updatedWrong,
       updatedDays: updatedDays,
-      goalUpdated: goalUpdated
+      goalUpdated: goalUpdated,
+      sessionUpdated: sessionUpdated
     };
   }
 

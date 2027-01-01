@@ -1205,6 +1205,21 @@ code {
   font-variant-numeric: tabular-nums;
 }
 
+.history-note {
+  margin: 12px 0 15px;
+  padding: 10px 13px;
+  border-radius: 12px;
+  border: 1px dashed var(--line);
+  background: var(--surface-soft);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.history-note strong {
+  color: var(--ink);
+}
+
 .question-stem {
   margin: 0 0 20px;
   color: var(--ink);
