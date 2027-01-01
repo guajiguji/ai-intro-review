@@ -1554,8 +1554,9 @@
             '<strong id="syncPanelTitle">同步码</strong>' +
             '<button class="sync-close" type="button" data-action="close-sync-panel" aria-label="关闭同步面板">×</button>' +
           '</div>' +
-          '<textarea id="syncCodeArea" class="sync-code-area" spellcheck="false" autocomplete="off" placeholder=""></textarea>' +
+          '<textarea id="syncCodeArea" class="sync-code-area" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder=""></textarea>' +
           '<div class="sync-panel-actions">' +
+            '<button class="btn btn-soft btn-small" type="button" data-action="paste-clipboard-code">读取剪贴板同步码</button>' +
             '<button class="btn btn-soft btn-small" type="button" data-action="copy-sync-code">复制同步码</button>' +
             '<button class="btn btn-primary btn-small" type="button" data-action="apply-sync-code">合并同步码数据</button>' +
           '</div>' +
@@ -1650,21 +1651,39 @@
     if (!text) throw new Error('同步码为空');
     if (text.charAt(0) === '{') return JSON.parse(text);
 
-    var compact = text.replace(/\s+/g, '');
-    var m = /^AIREV1(P?):([A-Za-z0-9+/=_-]+)$/.exec(compact);
-    if (!m) throw new Error('不是有效的同步码');
+    // 兼容聊天软件/输入法带来的换行、空格、零宽字符、引号及前后说明文字
+    var compact = text
+      .replace(/[\s\u200b-\u200d\ufeff]+/g, '')
+      .replace(/[“”"'‘’]/g, '');
+    var startAt = compact.toUpperCase().indexOf('AIREV1');
+    if (startAt > 0) compact = compact.slice(startAt);
+    var m = /^AIREV1(P?):([A-Za-z0-9+/=]+)/i.exec(compact);
+    if (!m) throw new Error('不是有效的同步码（应以 AIREV1: 开头）');
     var compressed = m[1] === '';
     var b64 = m[2].replace(/-/g, '+').replace(/_/g, '/');
     while (b64.length % 4) b64 += '=';
-    var bytes = base64ToBytes(b64);
+    var bytes;
+    try {
+      bytes = base64ToBytes(b64);
+    } catch (err) {
+      throw new Error('同步码字符不完整或含有非法字符');
+    }
     if (compressed) {
       if (typeof DecompressionStream === 'undefined') {
         throw new Error('当前浏览器不支持解压同步码，请改用备份文件导入');
       }
-      var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-      bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+      try {
+        var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+        bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+      } catch (err) {
+        throw new Error('同步码内容不完整，请重新复制完整同步码');
+      }
     }
-    return JSON.parse(new TextDecoder().decode(bytes));
+    try {
+      return JSON.parse(new TextDecoder().decode(bytes));
+    } catch (err) {
+      throw new Error('同步码内容不完整，请重新复制完整同步码');
+    }
   }
 
   function wrongRecordTime(rec) {
@@ -1855,7 +1874,7 @@
       area.value = code;
       area.readOnly = false;
       var copied = await copyText(code, area);
-      tip.textContent = '把上面的同步码发送到另一台设备；在那台设备打开网站 → 统计 → 粘贴同步码导入 → 合并同步码数据。同步码包含当前全部学习记录，请勿发到公开群聊。';
+      tip.textContent = '已生成 ' + code.length + ' 个字符的同步码。把整段同步码发送到另一台设备（注意不要截断）；在那台设备打开网站 → 统计 → 粘贴同步码导入 → 粘贴后点“合并同步码数据”。如聊天软件复制不完整，建议改用“导出备份文件”。同步码包含学习记录，请勿发到公开群聊。';
       showToast(copied ? '同步码已生成并复制到剪贴板' : '同步码已生成，请点击“复制同步码”');
       if (panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
     } catch (err) {
@@ -1876,8 +1895,8 @@
     title.textContent = '导入同步码（合并到本机）';
     area.value = '';
     area.readOnly = false;
-    area.placeholder = '把另一台设备生成的同步码粘贴到这里（以 AIREV1: 开头）';
-    tip.textContent = '导入只会合并记录，不会清空当前设备已有进度；同一道题以更新时间较新的记录为准。';
+    area.placeholder = '把另一台设备生成的完整同步码粘贴到这里（以 AIREV1: 开头，以 = 结尾）';
+    tip.textContent = '导入只会合并记录，不会清空当前设备已有进度。请确保整段同步码完整（不要只复制一部分）；也可以点击“读取剪贴板同步码”自动填入。';
     area.focus();
     if (panel.scrollIntoView) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
@@ -1899,6 +1918,32 @@
     } catch (err) {
       if (tip) tip.textContent = '导入失败：' + (err && err.message ? err.message : '同步码格式不正确');
       showToast('同步码无效或已损坏，请重新生成');
+    }
+  }
+
+  async function pasteClipboardSyncCode() {
+    var area = document.getElementById('syncCodeArea');
+    var tip = document.getElementById('syncPanelTip');
+    if (!area) return;
+    if (!navigator.clipboard || !navigator.clipboard.readText) {
+      showToast('当前浏览器不支持读取剪贴板，请在文本框里长按粘贴');
+      area.focus();
+      return;
+    }
+    try {
+      var text = await navigator.clipboard.readText();
+      if (!text || !text.trim()) {
+        showToast('剪贴板为空，请先复制同步码');
+        return;
+      }
+      area.value = text.trim();
+      if (tip) {
+        tip.textContent = '已从剪贴板读取 ' + area.value.length + ' 个字符，请点击“合并同步码数据”。';
+      }
+      showToast('已读取剪贴板内容');
+    } catch (err) {
+      showToast('无法读取剪贴板，请在文本框里长按粘贴');
+      area.focus();
     }
   }
 
@@ -2083,6 +2128,9 @@
       case 'close-sync-panel':
         var panel = document.getElementById('syncPanel');
         if (panel) panel.hidden = true;
+        break;
+      case 'paste-clipboard-code':
+        pasteClipboardSyncCode();
         break;
       case 'copy-sync-code':
         copySyncCodeText();
